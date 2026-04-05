@@ -224,12 +224,13 @@ attach_usb() {
   IFS=$'\n'
   usb_names=($(lsusb | cut -d' ' -f7-))
   usb_ports=($(lsusb | cut -d' ' -f6))
+  usb_bus_devs=($(lsusb | awk '{gsub(":", "", $4); printf "%s/%s\n", $2, $4}'))
 
   (( "${#usb_names[@]}" )) || { echo "Error: No usbs found from lsusb"; exit 1; }
 
   i=1
   for n in "${usb_names[@]}"; do
-      echo "$i) $n (${usb_ports[(($i - 1))]})"
+      echo "$i) $n (${usb_ports[(($i - 1))]} @ ${usb_bus_devs[$i - 1]})"
       ((i++))
   done
 
@@ -239,9 +240,17 @@ attach_usb() {
 
   chosen_name=${usb_names[$chosenidx]}
   chosen_ports=${usb_ports[$chosenidx]}
+  chosen_bus_dev=${usb_bus_devs[$chosenidx]}
+  
   chosen_vendor=$(echo $chosen_ports | cut -d':' -f1)
   chosen_id=$(echo $chosen_ports | cut -d':' -f2)
+  bus=$(echo $chosen_bus_dev | cut -d'/' -f1)
+  dev=$(echo $chosen_bus_dev | cut -d'/' -f2)
+  hostdev_path="/dev/bus/usb/$chosen_bus_dev"
 
+  # note: this fails for duplicates but unsure how to specify using address
+  #       <address bus='$bus' device='$dev'/>?
+  
   if ! is_vm_running; then
       echo "VM shutdown, using virt-xml"
       virt-xml $VM_MACHINE --add-device --hostdev $chosen_ports
@@ -257,7 +266,6 @@ attach_usb() {
 </hostdev>
 EOF
   fi && echo $chosen_name added successfully || echo Failed
-
 }
 
 # similar to the above
@@ -366,9 +374,12 @@ shutdown() {
   
   notify "VM stopped" "$(virsh list --all)"
 
-  [ -t 0 ] && $nosudo systemctl --user restart gvfs-udisks2-volume-monitor
+  shutdown_cleanup
+  exit
+}
 
-  log_message "Script completed or interrupted."
+shutdown_cleanup() {
+  [ -t 1 ] && $nosudo systemctl --user restart gvfs-udisks2-volume-monitor
   exit
 }
 
@@ -381,16 +392,22 @@ run() {
   if ! [ -t 0 ]; then
     log_message "Running in a non-interactive terminal with VM_CLEAN=$VM_CLEAN."
   fi
+
+  trap shutdown_cleanup EXIT SIGINT SIGTERM
+  
   DEBUG=$DEBUG VM_CLEAN=$VM_CLEAN $SCRIPT prepare $VM_MACHINE
   echo \# Unmounting disks
   unmount_xml_disks $XML_PATH
 
+  wait=true
   if is_vm_running; then
     log_message "$VM_MACHINE already running!"
     printf "Do nothing and exit? [Y/n]: "
     read -r ans
     if [[ $ans == "" || $ans != ${ans#[Yy]} ]]; then
       exit 0
+    else
+      wait=false
     fi
   else
     echo \# Starting VM
@@ -403,7 +420,7 @@ run() {
       break
     done
     $running || {
-      notify "Failed to start vm: $running" # this may miss cleanup if vm takes too long to start. Maybe some way to check virsh responsiveness?
+      notify "Failed to start vm (tries: $VM_WAIT * $VM_STARTUP_TRIES)" # this may miss cleanup if vm takes too long to start. Maybe some way to check virsh responsiveness?
       exit 1
     }
   fi
@@ -412,7 +429,7 @@ run() {
 
   if [ -t 0 ]; then
     if $VM_LOOKING_GLASS; then
-      sleep $(( VM_WAIT * 2 )) # Arbitrary period to reduce the period between showing looking-glass and the OS finishing boot
+      wait && sleep $(( VM_WAIT * 2 )) # Arbitrary period to reduce the period between showing looking-glass and the OS finishing boot
       # Run looking-glass-client in workspace 9
       $nosudo wmctrl -s 9
       echo "# Starting looking-glass-client"
@@ -607,8 +624,8 @@ main() {
   # constants configuring the run subcommand
   : ${VM_WAIT:=5} # seconds to wait between checking status, such as whether vm is running
   : ${VM_COMMAND_TIMEOUT:=30} # seconds to wait for virsh commands, such as listing, startup
-  : ${VM_SHUTDOWN_TRIES:=2}
-  : ${VM_STARTUP_TRIES:=5}
+  : ${VM_SHUTDOWN_TRIES:=4}
+  : ${VM_STARTUP_TRIES:=10}
 
   # run and shutdown
   [[ $VM_RUN_WITH_SUDO != (true|false) ]] && VM_RUN_WITH_SUDO=true
