@@ -12,21 +12,27 @@
   </metadata>
   <memory unit='KiB'>20480000</memory>
   <currentMemory unit='KiB'>20480000</currentMemory>
-  <vcpu placement='static'>20</vcpu>
+  <vcpu placement='static'>16</vcpu>
   <iothreads>1</iothreads>
   <cputune>
-    <vcpupin vcpu="0" cpuset="6" />
-    <vcpupin vcpu="1" cpuset="22" />
-    <vcpupin vcpu="2" cpuset="7" />
-    <vcpupin vcpu="3" cpuset="23" />
-    <vcpupin vcpu="4" cpuset="8" />
-    <vcpupin vcpu="5" cpuset="24" />
-    <vcpupin vcpu="6" cpuset="9" />
-    <vcpupin vcpu="7" cpuset="25" />
-    <vcpupin vcpu="8" cpuset="10" />
-    <vcpupin vcpu="9" cpuset="26" />
-    <emulatorpin cpuset="0-3" />
-    <iothreadpin iothread="1" cpuset="4-5,16-21" />
+    <vcpupin vcpu="0" cpuset="8" />
+    <vcpupin vcpu="1" cpuset="24" />
+    <vcpupin vcpu="2" cpuset="9" />
+    <vcpupin vcpu="3" cpuset="25" />
+    <vcpupin vcpu="4" cpuset="10" />
+    <vcpupin vcpu="5" cpuset="26" />
+    <vcpupin vcpu="6" cpuset="11" />
+    <vcpupin vcpu="7" cpuset="27" />
+    <vcpupin vcpu="8" cpuset="12" />
+    <vcpupin vcpu="9" cpuset="28" />
+    <vcpupin vcpu="10" cpuset="13" />
+    <vcpupin vcpu="11" cpuset="29" />
+    <vcpupin vcpu="12" cpuset="14" />
+    <vcpupin vcpu="13" cpuset="30" />
+    <vcpupin vcpu="14" cpuset="15" />
+    <vcpupin vcpu="15" cpuset="31" />
+    <emulatorpin cpuset="0-3,16-19" />
+    <iothreadpin iothread="1" cpuset="4-7,20-23" />
   </cputune>
   <resource>
     <partition>/machine</partition>
@@ -60,7 +66,7 @@
     <smm state='on'/>
   </features>
   <cpu mode='host-passthrough' check='none' migratable='on'>
-    <topology sockets='1' dies='1' clusters='1' cores='10' threads='2'/>
+    <topology sockets='1' dies='1' clusters='1' cores='8' threads='2'/>
     <feature name='topoext' policy='require'/>
     <feature policy='disable' name='svm'/>
   </cpu>
