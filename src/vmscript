@@ -86,7 +86,8 @@ usage() {
     echo "  --command-timeout <seconds> Sets VM_COMMAND_TIMEOUT, determining seconds to wait for virsh commands. Defaults to 30."
     echo "  --shutdown-tries <count>    Sets VM_SHUTDOWN_TRIES, determining number of shutdown attempts before offering to force off. Defaults to 2."
     echo "  --no-run-with-sudo          Sets VM_RUN_WITH_SUDO to false, causing 'run' and 'shutdown' subcommands to not use sudo when invoking virsh. Defaults to 'true'."
-    echo "  --no-looking-glass false    Sets VM_LOOKING_GLASS to false, causing 'run' to start the client. Defaults to 'true' when conditions are met."
+    echo "  --no-looking-glass          Sets VM_LOOKING_GLASS to false, causing 'run' to not start the client. Defaults to 'true' when conditions are met."
+    echo "  --with, -w <spec>           Include a device module from \$VM_XML_DIR/devices or exclude a machine module with '!' (e.g. 'input_evdev', '!disk_*'). Repeatable or comma-separated; sets VM_WITH."
     echo "  --help, -h                  Show this help message."
     echo ""
     echo "Additional environment variables:"
@@ -152,9 +153,58 @@ prepare() {
   cp -f $XML_BASE_PATH $XML_PATH
 
   if ! $VM_CLEAN; then
-    echo \# Loading xmls from "$VM_XML_DIR/$VM_MACHINE"...
+    local -a skip_patterns=()
+    local -a extra_modules=()
+    local -a module_files=()
+    local -A seen_modules=()
+    local item pat mod_name skipped candidate
+
+    if [[ -n $VM_WITH ]]; then
+      for item in ${(s:,:)VM_WITH}; do
+        [[ -z $item ]] && continue
+        if [[ $item == !* ]]; then
+          skip_patterns+=("${item#!}")
+        else
+          extra_modules+=("$item")
+        fi
+      done
+    fi
+
     for devicexml in "$VM_XML_DIR/$VM_MACHINE"/*.xml(N); do
-        [[ $devicexml == $XML_BASE_PATH || $devicexml == $XML_PATH ]] && continue
+      [[ $devicexml == $XML_BASE_PATH || $devicexml == $XML_PATH ]] && continue
+      module_files+=("$devicexml")
+      seen_modules[${${devicexml:t}:r}]=1
+    done
+
+    for item in "${extra_modules[@]}"; do
+      if [[ -e $item ]]; then
+        candidate="$item"
+      elif [[ -e "$VM_XML_DIR/devices/${item%.xml}.xml" ]]; then
+        candidate="$VM_XML_DIR/devices/${item%.xml}.xml"
+      else
+        echo "Error: Module '$item' not found in $VM_XML_DIR/devices" >&2
+        exit 1
+      fi
+      mod_name="${${candidate:t}:r}"
+      if [[ -z ${seen_modules[$mod_name]} ]]; then
+        module_files+=("$candidate")
+        seen_modules[$mod_name]=1
+      fi
+    done
+
+    echo \# Loading xmls from "$VM_XML_DIR/$VM_MACHINE"...
+    for devicexml in "${module_files[@]}"; do
+        mod_name="${${devicexml:t}:r}"
+        skipped=false
+        for pat in "${skip_patterns[@]}"; do
+          if [[ $mod_name == ${~pat} ]]; then
+            echo "Skipping $devicexml (excluded by !$pat)"
+            skipped=true
+            break
+          fi
+        done
+        $skipped && continue
+
         if check_xml_devices $devicexml; then
           echo "Processing $devicexml"
           root_element=$(xmlstarlet sel -t -v "name(/*)" "$devicexml")
@@ -165,7 +215,7 @@ prepare() {
               if virsh attach-device $VM_MACHINE --file $devicexml --config >/dev/null; then
                 virsh dumpxml $VM_MACHINE >$XML_PATH
               else
-                invalid_xml_err "$device_xml, skipping."
+                invalid_xml_err "$devicexml, skipping."
               fi
           fi
         else
@@ -395,7 +445,7 @@ run() {
 
   trap shutdown_cleanup EXIT SIGINT SIGTERM
   
-  DEBUG=$DEBUG VM_CLEAN=$VM_CLEAN $SCRIPT prepare $VM_MACHINE
+  DEBUG="$DEBUG" VM_CLEAN="$VM_CLEAN" VM_XML_DIR="$VM_XML_DIR" VM_WITH="$VM_WITH" "$SCRIPT" prepare "$VM_MACHINE"
   echo \# Unmounting disks
   unmount_xml_disks $XML_PATH
 
@@ -542,18 +592,10 @@ main() {
     [[ $DEBUG == true ]] && set -x
   fi
 
-  if (($#)); then
-    local cmd=$1
+  # provide access to the mergexml helper script before parsing vmscript flags
+  if [[ $1 == _mergexml ]]; then
     shift
-  elif [[ -n $VM_MACHINE ]]; then
-    local cmd=run # run as the default subcommand
-  else
-    usage 1
-  fi
-
-  # provide an access to the mergexml helper script
-  if [[ $cmd == _mergexml ]]; then
-    $SCRIPT_DIR/mergexml.py $@
+    $SCRIPT_DIR/mergexml.py "$@"
     exit
   fi
 
@@ -568,7 +610,7 @@ main() {
                   echo "Missing argument for --xml-dir" >&2
                   exit 1
               fi
-              export XML_DIR="$2"
+              export VM_XML_DIR="$2"
               shift 2
               ;;
           --wait)
@@ -597,6 +639,15 @@ main() {
               export VM_LOOKING_GLASS=false
               shift 1
               ;;
+          --no-run-with-sudo)
+              export VM_RUN_WITH_SUDO=false
+              shift 1
+              ;;
+          -w|--with)
+              if [ "$#" -lt 2 ]; then echo "Missing argument for $1" >&2; exit 1; fi
+              export VM_WITH="${VM_WITH:+$VM_WITH,}$2"
+              shift 2
+              ;;
           -h|--help)
               usage 0
               ;;
@@ -606,7 +657,16 @@ main() {
               ;;
       esac
   done
-  set -- ${args[@]}
+  set -- "${args[@]}"
+
+  if (($#)); then
+    local cmd=$1
+    shift
+  elif [[ -n $VM_MACHINE ]]; then
+    local cmd=run # run as the default subcommand
+  else
+    usage 1
+  fi
 
   if [[ -n "$1" ]]; then
     VM_MACHINE="$1"
@@ -638,6 +698,19 @@ main() {
 
   [[ -n $SUDO_USER ]] && nosudo=(sudo -u $SUDO_USER DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS) || nosudo=()
 
+  local -a sudo_env=(
+    DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
+    DEBUG="$DEBUG"
+    VM_XML_DIR="$VM_XML_DIR"
+    VM_WAIT="$VM_WAIT"
+    VM_COMMAND_TIMEOUT="$VM_COMMAND_TIMEOUT"
+    VM_SHUTDOWN_TRIES="$VM_SHUTDOWN_TRIES"
+    VM_STARTUP_TRIES="$VM_STARTUP_TRIES"
+    VM_CLEAN="$VM_CLEAN"
+    VM_LOOKING_GLASS="$VM_LOOKING_GLASS"
+    VM_WITH="$VM_WITH"
+  )
+
   ### BEGIN
   case $cmd in
     prepare) prepare "$@" ;;
@@ -645,10 +718,10 @@ main() {
     detach) detach_usb "$@" ;;
     info) info "$@" ;;
     run)
-      [[ $VM_RUN_WITH_SUDO == true ]] && [[ $EUID != 0 ]] && exec sudo DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS $SCRIPT run $VM_MACHINE
+      [[ $VM_RUN_WITH_SUDO == true ]] && [[ $EUID != 0 ]] && exec sudo "${sudo_env[@]}" "$SCRIPT" run "$VM_MACHINE"
       run "$@" ;;
     shutdown)
-      [[ $VM_RUN_WITH_SUDO == true ]] && [[ $EUID != 0 ]] && exec sudo DBUS_SESSION_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS $SCRIPT shutdown $VM_MACHINE
+      [[ $VM_RUN_WITH_SUDO == true ]] && [[ $EUID != 0 ]] && exec sudo "${sudo_env[@]}" "$SCRIPT" shutdown "$VM_MACHINE"
       shutdown "$@" ;;
     install)
       install "$@"
