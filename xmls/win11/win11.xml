@@ -62,6 +62,7 @@
   <cpu mode='host-passthrough' check='none' migratable='on'>
     <topology sockets='1' dies='1' clusters='1' cores='10' threads='2'/>
     <feature name='topoext' policy='require'/>
+    <feature policy='disable' name='svm'/>
   </cpu>
   <clock offset='localtime'>
     <timer name='rtc' tickpolicy='catchup'/>
@@ -79,9 +80,8 @@
   <devices>
     <emulator>/usr/bin/qemu-system-x86_64</emulator>
     <disk type='file' device='disk'>
-      <driver name='qemu' type='raw' cache='none' io='threads' discard='unmap'/>
-      <source file='/VM/win11.img'/>
-      <backingStore/>
+      <driver name='qemu' type='qcow2' cache='none' io='threads' discard='unmap'/>
+      <source file='/VM/win11/win11.qcow2'/>
       <target dev='sde' bus='scsi'/>
       <boot order='1'/>
       <address type='drive' controller='0' bus='0' target='0' unit='4'/>
@@ -200,6 +200,7 @@
     <input type='tablet' bus='usb'>
       <address type='usb' bus='0' port='1'/>
     </input>
+    <input type='keyboard' bus='usb'/>
     <input type='mouse' bus='ps2'/>
     <input type='keyboard' bus='ps2'/>
     <tpm model='tpm-crb'>
